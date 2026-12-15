@@ -1,0 +1,35 @@
+[package]
+name = "athena-odbc"
+version = "0.1.0"
+edition = "2021"
+description = "Native dual-arch (x64 + ARM64) Windows ODBC 3.8 driver for Amazon Athena in pure Rust"
+license = "MIT"
+repository = "https://github.com/lukemdanastasi/athena-odbc-rs"
+keywords = ["athena", "aws", "odbc", "arm64", "windows"]
+categories = ["database", "os::windows-apis"]
+
+[lib]
+name = "athena_odbc"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "odbc-smoke"
+path = "src/bin/odbc_smoke.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+hex = "0.4"
+hmac = "0.12"
+percent-encoding = "2.3"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "blocking", "json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = false
