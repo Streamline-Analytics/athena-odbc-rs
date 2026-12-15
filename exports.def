@@ -72,3 +72,4 @@ EXPORTS
     SQLSetDescRec
     ConfigDSNW
     ConfigDSN
+    AdbcDriverInit

@@ -12,7 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test
+      - name: Test default (ODBC 3.8 + Arrow ADBC 1.1 + Parquet UNLOAD)
+        run: cargo test
+      - name: Test lite (ODBC 3.8 only, --no-default-features)
+        run: cargo test --no-default-features
 
   build-windows:
     runs-on: windows-latest
@@ -28,7 +31,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - name: Build release DLL
+      - name: Build release DLL (ODBC 3.8 + ADBC 1.1)
         run: cargo build --release --lib --target ${{ matrix.target }}
       - name: Stage artifact
         shell: pwsh
@@ -40,8 +43,40 @@ jobs:
           name: ${{ matrix.dll_name }}
           path: dist/${{ matrix.dll_name }}
 
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build macOS ARM64 shared library (ADBC 1.1)
+        run: cargo build --release --lib
+      - name: Stage artifact
+        run: |
+          mkdir -p dist
+          cp target/release/libathena_odbc.dylib dist/libathena_odbc_macos_arm64.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libathena_odbc_macos_arm64.dylib
+          path: dist/libathena_odbc_macos_arm64.dylib
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Linux x64 shared library (ADBC 1.1)
+        run: cargo build --release --lib
+      - name: Stage artifact
+        run: |
+          mkdir -p dist
+          cp target/release/libathena_odbc.so dist/libathena_odbc_linux_x64.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libathena_odbc_linux_x64.so
+          path: dist/libathena_odbc_linux_x64.so
+
   release:
-    needs: [test, build-windows]
+    needs: [test, build-windows, build-macos, build-linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -59,5 +94,7 @@ jobs:
           files: |
             artifacts/athena_odbc_x64.dll
             artifacts/athena_odbc_arm64.dll
+            artifacts/libathena_odbc_macos_arm64.dylib
+            artifacts/libathena_odbc_linux_x64.so
             scripts/install.ps1
             scripts/uninstall.ps1

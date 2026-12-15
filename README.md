@@ -1,6 +1,6 @@
 # athena-odbc-rs
 
-A native, pure-Rust **ODBC 3.8 Windows driver for Amazon Athena** compiled for **both `x64` (`x86_64-pc-windows-msvc`) and `ARM64` (`aarch64-pc-windows-msvc`)**.
+A native, pure-Rust **ODBC 3.8 + Apache Arrow ADBC 1.1 driver for Amazon Athena** compiled for **Windows `x64` & `ARM64`**, **macOS Apple Silicon (`ARM64`)**, and **Linux (`x64`)**.
 
 ## Why?
 
@@ -10,19 +10,22 @@ AWS/Simba does not ship a native Windows ARM64 Amazon Athena ODBC driver, and th
 - **AWS SDK v2 S3 CRC checksum errors** requiring undocumented environment-variable workarounds
 - **Port 444 Arrow Flight firewall timeouts** and 50+ MB C++ runtime dependencies
 
-`athena-odbc-rs` solves all of these with a **~2.3 MB single-file DLL** per architecture and zero third-party C/C++ runtime bloat.
+`athena-odbc-rs` ships a single self-contained pure-Rust binary per platform with **zero C/C++ runtime dependencies** — exposing both **ODBC 3.8** (for Power BI Desktop & Excel) and **Apache Arrow ADBC 1.1** (for Python, Polars, PyArrow, DuckDB, Rust, Go, and .NET).
 
 ## Features
 
-- **Dual-arch native Windows builds:**
-  - `athena_odbc_x64.dll` (`0x8664`) — for x64 apps including Power BI Desktop (`PBIDesktop.exe` / `Microsoft.Mashup.Container.NetFX45.exe` under x64 or Windows 11 ARM64 Prism emulation)
+- **Dual-arch native Windows builds (ODBC 3.8 + ADBC 1.1):**
+  - `athena_odbc_x64.dll` (`0x8664`) — for x64 apps including Power BI Desktop & Excel (`x64` or Windows 11 ARM64 Prism emulation)
   - `athena_odbc_arm64.dll` (`0xAA64`) — for native Windows 11 ARM64 apps (`powershell.exe`, `pwsh`, `odbcad32.exe`, ARM64 Python, etc.)
-- **Pure-Rust AWS SigV4 + Windows Schannel TLS (`native-tls`):** No OpenSSL or AWS C++ SDK dependencies.
+- **Cross-platform Apache Arrow ADBC 1.1 (`AdbcDriverInit`):**
+  - `libathena_odbc_macos_arm64.dylib` (macOS Apple Silicon) and `libathena_odbc_linux_x64.so` (Linux x64) alongside the Windows DLLs — streaming zero-copy `ArrowArrayStream` batches straight into `adbc-driver-manager` / PyArrow / Polars / DuckDB.
+- **Pure-Rust AWS SigV4 + Native TLS (`native-tls` / Windows Schannel):** Zero OpenSSL or AWS C++ SDK dependencies.
 - **Strict RFC-4180 streaming S3 CSV reader:** Streams row-by-row directly from S3 with 64 KB buffering, properly handling commas, escaped quotes (`""`), embedded newlines, UTF-8 BOM, and distinguishing SQL `NULL` (unquoted empty `,,`) from empty string `""` (quoted `,"",`).
-- **Smart hybrid result fetching (`ResultFetcher=Auto | S3 | Api`):**
-  - `Auto`: single-RTT `GetQueryResults` fast path for small queries (`<= 999` rows) and streaming S3 CSV for large result sets, with automatic fallback to `GetQueryResults` pagination if S3 access is unavailable.
-  - `S3`: always streams DML `.csv` outputs from S3 (using `GetQueryResults(MaxResults=1)` for authoritative column metadata).
-  - `Api`: paginates `GetQueryResults` exclusively.
+- **Apache Arrow Parquet `UNLOAD` fast-path (`ResultFetcher=Parquet`):**
+  - Wraps `SELECT` / `WITH` queries in `UNLOAD (...) WITH (format = 'PARQUET', compression = 'SNAPPY')`, streams compressed typed Parquet directly into native Arrow `RecordBatch`es (pure-Rust `parquet` + `snap`), and automatically cleans up temporary S3 part files on drop.
+  - Default for ADBC; opt-in via `ResultFetcher=Parquet` for ODBC (ideal for large 500k–10M+ row fact tables).
+- **Smart hybrid result fetching (`ResultFetcher=Auto | S3 | Parquet | Api`):**
+  - `Auto` (ODBC default): single-RTT `GetQueryResults` fast path for small queries (`<= 999` rows) and streaming S3 CSV for larger result sets, with automatic fallback to `GetQueryResults` pagination if S3 access is unavailable.
 - **Full ODBC 3.8 + Power BI Desktop compatibility:**
   - Unicode (`W`) and ANSI (`A`) entry points, AWS Glue Data Catalog discovery (`SQLTablesW`, `SQLColumnsW`), `SQLGetTypeInfoW`, `SQLGetInfoW`, `SQLGetFunctions`, chunked `SQLGetData` (`01004`), and `catch_unwind` FFI guards so a panic never crashes a host process.
 - **Standard AWS credential resolution:**
@@ -48,29 +51,36 @@ AWS/Simba does not ship a native Windows ARM64 Amazon Athena ODBC driver, and th
 ```
 
 > **Note for Windows 11 ARM64 + Power BI Desktop:**
-> Windows 11 ARM64 shares a single 64-bit `HKLM\SOFTWARE\ODBC` registry hive between native ARM64 processes and emulated x64 processes. Registering both `Athena ODBC Rust (x64)` and `Athena ODBC Rust (ARM64)` lets x64 Power BI Desktop use an x64 DSN (`my-athena`) while native ARM64 PowerShell/tools use an ARM64 DSN (`my-athena-arm64`) side-by-side without `Error 193`.
+> Windows 11 ARM64 shares a single 64-bit `HKLM\SOFTWARE\ODBC` registry hive between native ARM64 processes and emulated x64 processes. Registering both `Athena ODBC Rust (x64)` and `Athena ODBC Rust (ARM64)` lets x64 Power BI Desktop / Excel use an x64 DSN (`my-athena`) while native ARM64 PowerShell/tools use an ARM64 DSN (`my-athena-arm64`) side-by-side without `Error 193`.
 
-### Test from PowerShell (ARM64 or x64)
-
-```powershell
-$conn = New-Object System.Data.Odbc.OdbcConnection("DSN=my-athena-arm64")
-$conn.Open()
-$cmd = $conn.CreateCommand()
-$cmd.CommandText = "SELECT 42 AS answer, 'hello, ""world""' AS msg, CURRENT_DATE AS today"
-$rdr = $cmd.ExecuteReader()
-while ($rdr.Read()) {
-    Write-Output "$($rdr.GetValue(0)) | $($rdr.GetValue(1)) | $($rdr.GetValue(2))"
-}
-$conn.Close()
-```
-
-### Use in Power BI Desktop (M / Power Query)
+### Use in Power BI Desktop & Excel (ODBC 3.8)
 
 ```powerquery
 let
     Source = Odbc.Query("dsn=my-athena", "SELECT * FROM my_database.my_table")
 in
     Source
+```
+
+### Use in Python / Polars / PyArrow via ADBC 1.1 (Windows, macOS Apple Silicon, Linux)
+
+```python
+import adbc_driver_manager.dbapi as adbc
+
+conn = adbc.connect(
+    driver="/path/to/libathena_odbc_macos_arm64.dylib",  # or athena_odbc_arm64.dll / .so
+    db_kwargs={
+        "aws.profile": "default",
+        "aws.region": "ap-southeast-2",
+        "athena.schema": "my_database",
+        "athena.workgroup": "primary",
+        "athena.s3_output_location": "s3://my-athena-results-bucket/athena-results/",
+        "athena.result_fetcher": "parquet",  # or "s3"
+    },
+)
+with conn.cursor() as cur:
+    cur.execute("SELECT * FROM my_database.my_table")
+    table = cur.fetch_arrow_table()  # zero-copy PyArrow Table (or pl.from_arrow(table))
 ```
 
 ## Connection String / DSN Parameters
@@ -85,7 +95,7 @@ in
 | `S3OutputLocation` | — | S3 query result output prefix (`s3://bucket/prefix/`) |
 | `AWSProfile` / `Profile` | `default` | AWS CLI profile name in `~/.aws/credentials` & `~/.aws/config` |
 | `UID` / `PWD` / `SessionToken` | — | Optional explicit AWS access key / secret / session token |
-| `ResultFetcher` | `Auto` | `Auto`, `S3`, or `Api` (`GetQueryResults`) |
+| `ResultFetcher` | `Auto` (ODBC) / `Parquet` (ADBC) | `Auto`, `S3`, `Parquet` (`UNLOAD`), or `Api` (`GetQueryResults`) |
 | `QueryTimeout` | `300` | Query execution timeout in seconds |
 | `RequestTimeout` | `300` | HTTP request timeout (seconds, or milliseconds if `> 3600`) |
 | `VerifySSL` | `true` | TLS certificate verification (`false` / `0` to disable) |
@@ -93,26 +103,25 @@ in
 
 ## Building from Source
 
-### Cross-compiling from macOS or Linux (via `cargo-xwin`)
+### Full build (ODBC 3.8 + Arrow ADBC 1.1 + Parquet `UNLOAD`, ~8.6–10 MB)
 
 ```bash
-rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
-rustup component add llvm-tools
-cargo install --locked cargo-xwin
-
+# Cross-compile from macOS or Linux via cargo-xwin:
 cargo xwin build --release --lib --target x86_64-pc-windows-msvc
 cargo xwin build --release --lib --target aarch64-pc-windows-msvc
+
+# Native build on macOS / Linux (for ADBC):
+cargo build --release --lib
 ```
 
-### Native build on Windows (MSVC)
+### Lite ODBC-only build (`--no-default-features`, ~2.3 MB)
 
-```powershell
-rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
-cargo build --release --lib --target x86_64-pc-windows-msvc
-cargo build --release --lib --target aarch64-pc-windows-msvc
+```bash
+cargo xwin build --release --lib --no-default-features --target x86_64-pc-windows-msvc
+cargo xwin build --release --lib --no-default-features --target aarch64-pc-windows-msvc
 ```
 
-## Uninstall
+## Uninstall (Windows)
 
 ```powershell
 .\uninstall.ps1 -RemoveDsns @("my-athena", "my-athena-arm64")

@@ -31,6 +31,7 @@ pub enum ResultFetcherMode {
     Auto,
     S3,
     Api,
+    Parquet,
 }
 
 impl Default for ConnectionConfig {
@@ -234,8 +235,9 @@ impl ConnectionConfig {
         }
         if let Some(rf) = merged.get("resultfetcher") {
             cfg.result_fetcher = match rf.to_ascii_lowercase().as_str() {
-                "s3" => ResultFetcherMode::S3,
+                "s3" | "csv" => ResultFetcherMode::S3,
                 "getqueryresults" | "api" => ResultFetcherMode::Api,
+                "parquet" | "arrow" | "unload" => ResultFetcherMode::Parquet,
                 _ => ResultFetcherMode::Auto,
             };
         }

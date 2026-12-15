@@ -440,6 +440,12 @@ pub enum ResultSource {
         buffer: std::collections::VecDeque<Vec<Option<String>>>,
         next_token: Option<String>,
     },
+    /// Streaming Apache Arrow RecordBatches (from Athena Parquet UNLOAD).
+    #[cfg(feature = "arrow-adbc")]
+    ArrowBatches {
+        reader: Box<dyn arrow_array::RecordBatchReader + Send>,
+        buffer: std::collections::VecDeque<Vec<Option<String>>>,
+    },
     /// Static in-memory rows (catalog functions: `SQLTablesW`, `SQLColumnsW`, `SQLGetTypeInfoW`, etc.).
     Static {
         rows: std::collections::VecDeque<Vec<Option<String>>>,
@@ -494,6 +500,20 @@ impl ResultSet {
                             client.get_query_results_page(query_execution_id, Some(&tok), 1000)?;
                         buffer.extend(page_rows);
                         *next_token = new_tok;
+                    }
+                }
+                buffer.pop_front()
+            }
+            #[cfg(feature = "arrow-adbc")]
+            ResultSource::ArrowBatches { reader, buffer } => {
+                while buffer.is_empty() {
+                    match reader.next() {
+                        Some(Ok(batch)) => {
+                            let converted = crate::arrow_engine::batch_to_odbc_rows(&batch)?;
+                            buffer.extend(converted);
+                        }
+                        Some(Err(e)) => return Err(format!("Arrow batch read error: {}", e)),
+                        None => break,
                     }
                 }
                 buffer.pop_front()

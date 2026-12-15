@@ -1,11 +1,11 @@
 [package]
 name = "athena-odbc"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Native dual-arch (x64 + ARM64) Windows ODBC 3.8 driver for Amazon Athena in pure Rust"
+description = "Native dual-arch (x64 + ARM64) Windows ODBC 3.8 & Arrow ADBC 1.1 driver for Amazon Athena in pure Rust"
 license = "MIT"
 repository = "https://github.com/Streamline-Analytics/athena-odbc-rs"
-keywords = ["athena", "aws", "odbc", "arm64", "windows"]
+keywords = ["athena", "aws", "odbc", "adbc", "arrow"]
 categories = ["database", "os::windows-apis"]
 
 [lib]
@@ -16,10 +16,32 @@ crate-type = ["cdylib", "rlib"]
 name = "odbc-smoke"
 path = "src/bin/odbc_smoke.rs"
 
+[[bin]]
+name = "athena-bench"
+path = "src/bin/athena_bench.rs"
+required-features = ["arrow-adbc"]
+
+[features]
+default = ["arrow-adbc"]
+arrow-adbc = [
+    "dep:arrow-array",
+    "dep:arrow-cast",
+    "dep:arrow-schema",
+    "dep:bytes",
+    "dep:flate2",
+    "dep:parquet",
+]
+
 [dependencies]
+arrow-array = { version = "54", features = ["ffi"], optional = true }
+arrow-cast = { version = "54", optional = true }
+arrow-schema = { version = "54", optional = true }
+bytes = { version = "1", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 hex = "0.4"
 hmac = "0.12"
+parquet = { version = "54", default-features = false, features = ["arrow", "snap", "flate2"], optional = true }
 percent-encoding = "2.3"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "blocking", "json"] }
 serde = { version = "1.0", features = ["derive"] }

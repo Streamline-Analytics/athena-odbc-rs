@@ -151,6 +151,30 @@ impl StmtHandle {
             &trimmed[..trimmed.len().min(300)]
         ));
 
+        // Optional Arrow/Parquet UNLOAD fast-path for ODBC when ResultFetcher=Parquet
+        #[cfg(feature = "arrow-adbc")]
+        if self.config.result_fetcher == ResultFetcherMode::Parquet
+            && crate::arrow_engine::is_unloadable_select(trimmed)
+        {
+            if let Ok(res) = crate::arrow_engine::execute_to_arrow(
+                client.clone(),
+                trimmed,
+                &self.cancel_flag,
+                self.query_timeout_secs,
+                true,
+            ) {
+                let cols = crate::arrow_engine::arrow_schema_to_odbc_columns(&res.reader.schema());
+                self.result_set = Some(ResultSet::new(
+                    cols,
+                    ResultSource::ArrowBatches {
+                        reader: res.reader,
+                        buffer: VecDeque::new(),
+                    },
+                ));
+                return Ok(());
+            }
+        }
+
         let qid = client.start_query_execution(trimmed)?;
         let info = client.wait_for_query(&qid, &self.cancel_flag, self.query_timeout_secs)?;
         crate::trace_log(&format!(

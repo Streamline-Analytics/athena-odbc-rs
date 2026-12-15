@@ -1,7 +1,7 @@
 //! AWS Athena, Glue, and S3 HTTP client using pure-Rust SigV4 + reqwest (Windows Schannel TLS).
 
 use crate::config::ConnectionConfig;
-use crate::sigv4::{encode_s3_path, sign_request, AwsCredentials};
+use crate::sigv4::{encode_query, encode_s3_path, sign_request, AwsCredentials};
 use reqwest::blocking::{Client, Response};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -486,6 +486,147 @@ impl AthenaClient {
         ))
     }
 
+    /// Download an S3 object into memory as `bytes::Bytes` (used for Parquet UNLOAD part files).
+    #[cfg(feature = "arrow-adbc")]
+    pub fn get_s3_object_bytes(&self, bucket: &str, key: &str) -> Result<bytes::Bytes, String> {
+        let uri = format!("s3://{}/{}", bucket, key);
+        let resp = self.open_s3_csv_stream(&uri)?;
+        resp.bytes()
+            .map_err(|e| format!("Failed reading S3 object {}: {}", uri, e))
+    }
+
+    /// List object keys under an `s3://bucket/prefix/` URI via S3 ListObjectsV2.
+    pub fn list_s3_objects(&self, s3_prefix_uri: &str) -> Result<(String, Vec<String>), String> {
+        let (bucket, prefix) = parse_s3_uri(s3_prefix_uri)?;
+        let mut keys = Vec::new();
+        let mut continuation: Option<String> = None;
+        let mut region = self.config.region.clone();
+
+        loop {
+            let mut params: Vec<(&str, String)> = vec![
+                ("list-type", "2".to_string()),
+                ("prefix", prefix.to_string()),
+            ];
+            if let Some(ref tok) = continuation {
+                params.push(("continuation-token", tok.clone()));
+            }
+            let param_refs: Vec<(&str, &str)> =
+                params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let query = encode_query(&param_refs);
+            let host = format!("{}.s3.{}.amazonaws.com", bucket, region);
+            let url = format!("https://{}/?{}", host, query);
+
+            let signed = sign_request(
+                &self.creds,
+                "GET",
+                &host,
+                "/",
+                &query,
+                &region,
+                "s3",
+                &[],
+                b"",
+            );
+
+            let mut req = self
+                .http
+                .get(&url)
+                .header("host", &host)
+                .header("x-amz-date", &signed.amz_date)
+                .header("x-amz-content-sha256", &signed.payload_hash)
+                .header("authorization", &signed.authorization);
+            if let Some(ref tok) = signed.session_token {
+                req = req.header("x-amz-security-token", tok);
+            }
+
+            let resp = req
+                .send()
+                .map_err(|e| format!("S3 ListObjectsV2 {} failed: {}", url, e))?;
+
+            if !resp.status().is_success() {
+                if let Some(actual_reg) = resp
+                    .headers()
+                    .get("x-amz-bucket-region")
+                    .and_then(|v| v.to_str().ok())
+                {
+                    if actual_reg != region {
+                        region = actual_reg.to_string();
+                        continue;
+                    }
+                }
+                let st = resp.status();
+                let txt = resp.text().unwrap_or_default();
+                return Err(format!("S3 ListObjectsV2 HTTP {}: {}", st.as_u16(), txt));
+            }
+
+            let xml = resp
+                .text()
+                .map_err(|e| format!("Failed reading ListObjectsV2 XML: {}", e))?;
+            for key in extract_xml_tags(&xml, "Key") {
+                if !key.ends_with('/') {
+                    keys.push(xml_unescape(&key));
+                }
+            }
+
+            let truncated = extract_xml_tags(&xml, "IsTruncated")
+                .first()
+                .map(|s| s.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            if truncated {
+                continuation = extract_xml_tags(&xml, "NextContinuationToken")
+                    .into_iter()
+                    .next()
+                    .map(|s| xml_unescape(&s));
+                if continuation.is_none() {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+
+        Ok((bucket.to_string(), keys))
+    }
+
+    /// Best-effort delete of an S3 object (used to clean up temporary Parquet UNLOAD files).
+    pub fn delete_s3_object(&self, bucket: &str, key: &str) -> Result<(), String> {
+        let encoded_path = encode_s3_path(key);
+        let host = format!("{}.s3.{}.amazonaws.com", bucket, self.config.region);
+        let url = format!("https://{}{}", host, encoded_path);
+
+        let signed = sign_request(
+            &self.creds,
+            "DELETE",
+            &host,
+            &encoded_path,
+            "",
+            &self.config.region,
+            "s3",
+            &[],
+            b"",
+        );
+
+        let mut req = self
+            .http
+            .delete(&url)
+            .header("host", &host)
+            .header("x-amz-date", &signed.amz_date)
+            .header("x-amz-content-sha256", &signed.payload_hash)
+            .header("authorization", &signed.authorization);
+        if let Some(ref tok) = signed.session_token {
+            req = req.header("x-amz-security-token", tok);
+        }
+
+        let resp = req
+            .send()
+            .map_err(|e| format!("S3 DELETE {} failed: {}", url, e))?;
+        if resp.status().is_success() || resp.status().as_u16() == 404 {
+            Ok(())
+        } else {
+            Err(format!("S3 DELETE {} HTTP {}", url, resp.status().as_u16()))
+        }
+    }
+
     /// List Glue databases (used for `SQLTablesW` schema discovery).
     pub fn glue_get_databases(&self) -> Result<Vec<String>, String> {
         let mut dbs = Vec::new();
@@ -618,6 +759,30 @@ pub fn parse_s3_uri(uri: &str) -> Result<(&str, &str), String> {
         .find('/')
         .ok_or_else(|| format!("Invalid S3 URI (missing key): {}", uri))?;
     Ok((&rest[..slash], &rest[slash + 1..]))
+}
+
+fn extract_xml_tags(xml: &str, tag: &str) -> Vec<String> {
+    let open = format!("<{}>", tag);
+    let close = format!("</{}>", tag);
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(s) = rest.find(&open) {
+        let after_open = &rest[s + open.len()..];
+        let Some(e) = after_open.find(&close) else {
+            break;
+        };
+        out.push(after_open[..e].to_string());
+        rest = &after_open[e + close.len()..];
+    }
+    out
+}
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
 }
 
 #[cfg(test)]
