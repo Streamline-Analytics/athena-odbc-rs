@@ -32,7 +32,7 @@ AWS/Simba does not ship a native Windows ARM64 Amazon Athena ODBC driver, and th
 
 ## Quick Install on Windows 11 (ARM64 or x64)
 
-1. Download `athena_odbc_x64.dll`, `athena_odbc_arm64.dll`, `install.ps1`, and `uninstall.ps1` from [Releases](https://github.com/lukemdanastasi/athena-odbc-rs/releases) into the same folder.
+1. Download `athena_odbc_x64.dll`, `athena_odbc_arm64.dll`, `install.ps1`, and `uninstall.ps1` from [Releases](https://github.com/Streamline-Analytics/athena-odbc-rs/releases) into the same folder.
 2. Run an **elevated PowerShell** prompt:
 
 ```powershell

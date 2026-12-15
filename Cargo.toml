@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Native dual-arch (x64 + ARM64) Windows ODBC 3.8 driver for Amazon Athena in pure Rust"
 license = "MIT"
-repository = "https://github.com/lukemdanastasi/athena-odbc-rs"
+repository = "https://github.com/Streamline-Analytics/athena-odbc-rs"
 keywords = ["athena", "aws", "odbc", "arm64", "windows"]
 categories = ["database", "os::windows-apis"]
 
