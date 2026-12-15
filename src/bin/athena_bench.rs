@@ -1,7 +1,7 @@
 //! Live side-by-side benchmark & verification tool:
 //! Compares S3 CSV streaming vs Apache Arrow Parquet UNLOAD vs ADBC 1.1 C-ABI zero-copy streaming!
 
-use arrow_array::ffi_stream::{ArrowArrayStreamReader, FFI_ArrowArrayStream};
+use arrow_array::ffi_stream::{FFI_ArrowArrayStream, RecordBatchStreamReader};
 use arrow_array::RecordBatchReader;
 use athena_odbc::adbc::{
     AdbcConnection, AdbcDatabase, AdbcDriver, AdbcDriverInit, AdbcError, AdbcStatement,
@@ -103,7 +103,7 @@ unsafe fn run_adbc_c_abi_test(conn_str: &str, sql: &str) {
     }
 
     // Consume zero-copy FFI_ArrowArrayStream via Arrow C Data Interface!
-    let reader = ArrowArrayStreamReader::try_new(raw_stream).expect("ArrowArrayStreamReader::try_new");
+    let reader = RecordBatchStreamReader::try_new(raw_stream).expect("RecordBatchStreamReader::try_new");
     let schema = reader.schema();
     let mut rows = 0usize;
     let mut batches = 0usize;

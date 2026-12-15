@@ -1,6 +1,6 @@
 [package]
 name = "athena-odbc"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Native dual-arch (x64 + ARM64) Windows ODBC 3.8 & Arrow ADBC 1.1 driver for Amazon Athena in pure Rust"
 license = "MIT"
@@ -28,20 +28,18 @@ arrow-adbc = [
     "dep:arrow-cast",
     "dep:arrow-schema",
     "dep:bytes",
-    "dep:flate2",
     "dep:parquet",
 ]
 
 [dependencies]
-arrow-array = { version = "54", features = ["ffi"], optional = true }
-arrow-cast = { version = "54", optional = true }
-arrow-schema = { version = "54", optional = true }
+arrow-array = { version = "60", features = ["ffi"], optional = true }
+arrow-cast = { version = "60", optional = true }
+arrow-schema = { version = "60", optional = true }
 bytes = { version = "1", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 hex = "0.4"
 hmac = "0.12"
-parquet = { version = "54", default-features = false, features = ["arrow", "snap", "flate2"], optional = true }
+parquet = { version = "60", default-features = false, features = ["arrow", "snap", "flate2-rust_backend"], optional = true }
 percent-encoding = "2.3"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "blocking", "json"] }
 serde = { version = "1.0", features = ["derive"] }
